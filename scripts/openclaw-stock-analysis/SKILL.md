@@ -70,7 +70,7 @@ Inputs:
 Compute:
 - moving averages: `MA20`, `MA100`, `MA200`
 - `RSI` (default period = 14)
-- `MACD` (default EMA params = 12, 26, 9)
+- `MACD` (default EMA params = 7, 15, 7)
 - trend state (short/medium horizon)
 - recent returns and realized volatility
 - support/resistance or congestion zones

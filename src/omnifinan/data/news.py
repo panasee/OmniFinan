@@ -523,7 +523,7 @@ def _brave_search(
                 "https://api.search.brave.com/res/v1/web/search",
                 params={
                     "q": query,
-                    "count": max(limit, 10),
+                    "count": min(max(limit, 10), 20),
                     "freshness": "pw",
                     "search_lang": "en",
                 },
