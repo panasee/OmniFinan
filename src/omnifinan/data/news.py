@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import requests
 from pyomnix.omnix_logger import get_logger
 
+from .providers.yahoo_adapter import get_default_yahoo_adapter
 from ..data_models import CompanyNews, IntegratedNewsEvent, IntegratedNewsSource, MarketType
 from .providers.credentials import get_api_key
 
@@ -256,14 +257,9 @@ def resolve_company_name(ticker: str, market: MarketType) -> str | None:
     if market != MarketType.US:
         return None
     try:
-        import yfinance as yf  # type: ignore
-
-        tk = yf.Ticker(ticker.upper().strip())
-        info = getattr(tk, "info", {}) or {}
-        for key in ("longName", "shortName", "displayName", "name"):
-            value = info.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
+        value = get_default_yahoo_adapter().get_company_name(ticker.upper().strip())
+        if isinstance(value, str) and value.strip():
+            return value.strip()
     except Exception:
         return None
     return None
@@ -277,13 +273,7 @@ def resolve_asset_kind(ticker: str, market: MarketType) -> str:
     if market != MarketType.US:
         return "equity"
     try:
-        import yfinance as yf  # type: ignore
-
-        tk = yf.Ticker(clean)
-        info = getattr(tk, "info", {}) or {}
-        quote_type = str(info.get("quoteType") or "").strip().lower()
-        if quote_type in {"etf", "mutualfund", "fund"}:
-            return "etf"
+        return get_default_yahoo_adapter().get_asset_kind(clean)
     except Exception:
         return "equity"
     return "equity"

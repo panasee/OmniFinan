@@ -9,18 +9,13 @@ from ...unified_api import detect_market, normalize_ticker
 from ..symbols import is_crypto_ticker, normalize_crypto_price_ticker
 from .akshare_provider import AkshareProvider
 from .base import DataProvider
+from .yahoo_adapter import get_default_yahoo_adapter
 
 
 class YFinanceProvider(DataProvider):
     def __init__(self):
         self._fallback = AkshareProvider()
-
-    def _import_yf(self):
-        try:
-            import yfinance as yf  # type: ignore
-        except Exception as exc:  # pragma: no cover - dependency optional
-            raise RuntimeError("yfinance not installed. Run `pip install yfinance`.") from exc
-        return yf
+        self._yahoo = get_default_yahoo_adapter()
 
     def get_prices(
         self,
@@ -45,7 +40,6 @@ class YFinanceProvider(DataProvider):
         if not is_crypto and market.name != "US" and not is_yahoo_special:
             return self._fallback.get_prices(ticker, start_date, end_date, interval=interval)
 
-        yf = self._import_yf()
         yf_interval_map = {
             "1d": "1d",
             "1m": "1m",
@@ -57,27 +51,16 @@ class YFinanceProvider(DataProvider):
         }
         use_interval = yf_interval_map.get(interval, "1d")
 
-        df = yf.download(
+        df = self._yahoo.download_history(
             symbol,
-            start=start_date,
-            end=end_date,
+            start_date=start_date,
+            end_date=end_date,
             interval=use_interval,
             auto_adjust=False,
-            progress=False,
             threads=False,
         )
         if df is None or df.empty:
             return []
-
-        # yfinance may return MultiIndex columns like ("Close", "MSFT").
-        if isinstance(df.columns, pd.MultiIndex):
-            flattened = []
-            for col in df.columns:
-                if isinstance(col, tuple) and col:
-                    flattened.append(str(col[0]))
-                else:
-                    flattened.append(str(col))
-            df.columns = flattened
 
         df = df.reset_index()
         if "Datetime" in df.columns:

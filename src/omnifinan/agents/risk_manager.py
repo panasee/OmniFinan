@@ -33,6 +33,7 @@ def risk_management_agent(state: AgentState):
     )
     current_prices = {}  # Store prices here to avoid redundant API calls
     price_frames: dict[str, pd.DataFrame] = {}
+    quote_snapshots = data_service.get_quote_snapshots(tickers)
 
     for ticker in tickers:
         prices = data_service.get_prices(
@@ -50,7 +51,12 @@ def risk_management_agent(state: AgentState):
         if prices_df.empty:
             continue
         price_frames[ticker] = prices_df
-        current_prices[ticker] = float(prices_df["close"].iloc[-1])
+        snapshot = quote_snapshots.get(ticker, {})
+        snapshot_price = snapshot.get("last_price") if isinstance(snapshot, dict) else None
+        if snapshot_price is not None:
+            current_prices[ticker] = float(snapshot_price)
+        else:
+            current_prices[ticker] = float(prices_df["close"].iloc[-1])
 
     for ticker in tickers:
         progress.update_status("risk_management_agent", ticker, "Analyzing price data")

@@ -16,6 +16,7 @@ from .cache import DataCache
 from .news import fetch_search_news, integrate_news_rows
 from .providers.base import DataProvider
 from .providers.moomoo_options_provider import MoomooOptionsProvider
+from .providers.yahoo_adapter import get_default_yahoo_adapter
 from .providers.yfinance_provider import YFinanceProvider
 from .symbols import (
     is_crypto_ticker,
@@ -263,15 +264,9 @@ class UnifiedDataService:
         Returns the yfinance price if available, otherwise the fallback.
         """
         try:
-            import yfinance as yf  # type: ignore
-
-            yf_symbol = str(symbol).strip().upper()
-            # Normalize index symbols
-            _index_map = {".SPX": "^GSPC", "SPX": "^GSPC", "SPXW": "^GSPC", "^SPX": "^GSPC"}
-            yf_symbol = _index_map.get(yf_symbol, yf_symbol)
-
-            ticker = yf.Ticker(yf_symbol)
-            price = ticker.fast_info.last_price
+            snapshot = get_default_yahoo_adapter().get_quote_snapshot(symbol)
+            price = snapshot.get("last_price")
+            yf_symbol = str(snapshot.get("symbol") or str(symbol).strip().upper())
             if price is not None and float(price) > 0:
                 return float(price), f"yfinance:realtime:{yf_symbol}"
         except Exception:
@@ -776,6 +771,15 @@ class UnifiedDataService:
 
     def _today_str(self) -> str:
         return datetime.now().strftime("%Y-%m-%d")
+
+    def get_quote_snapshots(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
+        clean_symbols = [str(symbol or "").strip() for symbol in symbols if str(symbol or "").strip()]
+        if not clean_symbols:
+            return {}
+        try:
+            return get_default_yahoo_adapter().get_quote_snapshots(clean_symbols)
+        except Exception:
+            return {}
 
     def _cached_call(
         self,
@@ -1826,23 +1830,17 @@ class UnifiedDataService:
         if avg_underlying_dollar_volume_20d is None:
             # Fallback for indices where primary provider price history is empty/intermittent.
             try:
-                import yfinance as yf  # type: ignore
-
-                yf_symbol = str(symbol).strip().upper()
-                if yf_symbol in {".SPX", "SPX", "SPXW", "^SPX"}:
-                    yf_symbol = "^GSPC"
-                hist = yf.download(
-                    yf_symbol,
+                hist = get_default_yahoo_adapter().download_history(
+                    symbol,
                     period="3mo",
                     interval="1d",
                     auto_adjust=False,
-                    progress=False,
                 )
                 if hist is not None and not hist.empty:
                     closes = None
                     vols = None
                     if getattr(hist.columns, "nlevels", 1) > 1:
-                        sym_key = yf_symbol
+                        sym_key = str(symbol).strip().upper()
                         if ("Close", sym_key) in hist.columns and ("Volume", sym_key) in hist.columns:
                             closes = hist[("Close", sym_key)].astype(float)
                             vols = hist[("Volume", sym_key)].astype(float)

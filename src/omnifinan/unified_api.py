@@ -635,28 +635,21 @@ def _yfinance_fetch_series(
 
     source = f"yfinance:{ticker}"
     try:
-        import yfinance as yf  # type: ignore
-    except Exception as exc:  # pragma: no cover
-        return _macro_error_payload(series_name, source, f"yfinance import failed: {exc}")
+        from .data.providers.yahoo_adapter import get_default_yahoo_adapter
 
-    try:
-        df = yf.download(
+        df = get_default_yahoo_adapter().download_history(
             ticker,
-            start=start_date,
-            end=end_date,
+            start_date=start_date,
+            end_date=end_date,
             interval="1d",
             auto_adjust=False,
-            progress=False,
             threads=False,
         )
     except Exception as exc:
-        return _macro_error_payload(series_name, source, f"yfinance download failed: {exc}")
+        return _macro_error_payload(series_name, source, f"yfinance adapter failed: {exc}")
 
     if df is None or df.empty:
         return _macro_error_payload(series_name, source, "empty yfinance response")
-
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = [str(c[0]) if isinstance(c, tuple) and c else str(c) for c in df.columns]
 
     if "Close" not in df.columns:
         return _macro_error_payload(series_name, source, "yfinance missing Close column")
@@ -3004,18 +2997,16 @@ def get_financial_metrics(
             if market == MarketType.US:
                 # US quote data should not depend on AkShare Xueqiu endpoint.
                 try:
-                    import yfinance as yf  # type: ignore
+                    from .data.providers.yahoo_adapter import get_default_yahoo_adapter
 
-                    tk = yf.Ticker(normalized_ticker)
-                    fast_info = getattr(tk, "fast_info", {}) or {}
-                    info = getattr(tk, "info", {}) or {}
+                    snapshot = get_default_yahoo_adapter().get_quote_snapshot(normalized_ticker)
                     quote_map = {
-                        "market_cap": fast_info.get("market_cap") or info.get("marketCap"),
-                        "total_shares": fast_info.get("shares") or info.get("sharesOutstanding"),
-                        "pe_ratio": fast_info.get("trailing_pe") or info.get("trailingPE"),
-                        "pettm": fast_info.get("trailing_pe") or info.get("trailingPE"),
-                        "price_to_book_ratio": info.get("priceToBook"),
-                        "price_to_sales_ratio": info.get("priceToSalesTrailing12Months"),
+                        "market_cap": snapshot.get("market_cap"),
+                        "total_shares": snapshot.get("total_shares"),
+                        "pe_ratio": snapshot.get("trailing_pe"),
+                        "pettm": snapshot.get("trailing_pe"),
+                        "price_to_book_ratio": snapshot.get("price_to_book_ratio"),
+                        "price_to_sales_ratio": snapshot.get("price_to_sales_ratio"),
                     }
                 except Exception as e_quote:
                     logger.warning(
@@ -4070,14 +4061,12 @@ def get_market_cap(
         if market == MarketType.US:
             quote_map: dict[str, Any] = {}
             try:
-                import yfinance as yf  # type: ignore
+                from .data.providers.yahoo_adapter import get_default_yahoo_adapter
 
-                tk = yf.Ticker(normalized_ticker)
-                fast_info = getattr(tk, "fast_info", {}) or {}
-                info = getattr(tk, "info", {}) or {}
+                snapshot = get_default_yahoo_adapter().get_quote_snapshot(normalized_ticker)
                 quote_map = {
-                    "market_cap": fast_info.get("market_cap") or info.get("marketCap"),
-                    "total_shares": fast_info.get("shares") or info.get("sharesOutstanding"),
+                    "market_cap": snapshot.get("market_cap"),
+                    "total_shares": snapshot.get("total_shares"),
                 }
             except Exception as e_quote:
                 logger.warning(

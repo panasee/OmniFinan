@@ -13,6 +13,7 @@ import requests
 from ...data_models import CompanyNews, FinancialMetrics, InsiderTrade, LineItem, MarketType, Price
 from .akshare_provider import AkshareProvider
 from .base import DataProvider
+from .yahoo_adapter import get_default_yahoo_adapter
 from .yfinance_provider import YFinanceProvider
 
 
@@ -46,6 +47,7 @@ class SECEDGARProvider(DataProvider):
         self.timeout = timeout
         self._fallback_prices = YFinanceProvider()
         self._fallback_macro = AkshareProvider()
+        self._yahoo = get_default_yahoo_adapter()
         self._session = requests.Session()
         self._session.headers.update(
             {
@@ -187,19 +189,10 @@ class SECEDGARProvider(DataProvider):
         symbol = ticker.strip().upper()
         # 1) Try yfinance current market cap directly.
         try:
-            import yfinance as yf  # type: ignore
-
-            tk = yf.Ticker(symbol)
-            fast_info = getattr(tk, "fast_info", None)
-            if fast_info is not None:
-                cap = fast_info.get("market_cap")
-                if cap is not None:
-                    return float(cap)
-            info = getattr(tk, "info", None)
-            if isinstance(info, dict):
-                cap2 = info.get("marketCap")
-                if cap2 is not None:
-                    return float(cap2)
+            snapshot = self._yahoo.get_quote_snapshot(symbol)
+            cap = snapshot.get("market_cap")
+            if cap is not None:
+                return float(cap)
         except Exception:
             pass
 
