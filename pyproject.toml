@@ -1,11 +1,11 @@
 [build-system]
-requires = ["setuptools>=68.0.0", "wheel>=0.40.0"]
+requires = ["setuptools>=77.0.3", "wheel>=0.40.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "omnifinan"
-version = "0.1a1"
-description = "Integrated Tools for Financial Analysis"
+dynamic = ["version"]
+description = "Market data and reproducible quantitative research tools"
 authors = [
     {name = "Dongkai", email = "dongkai001@e.ntu.edu.sg"}
 ]
@@ -13,48 +13,45 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
-    "Topic :: Financial Analysis",
-    "Topic :: Financial Analysis :: Information Analysis",
-    "Topic :: Financial Analysis :: Visualization",
+    "Topic :: Office/Business :: Financial",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Scientific/Engineering :: Visualization",
 ]
 keywords = [
     "financial-analysis",
     "financial-data",
-    "ai",
-    "machine-learning",
+    "quantitative-research",
     "visualization",
 ]
-urls = {Homepage = "https://github.com/panasee/PyOmnix", Repository = "https://github.com/panasee/PyOmnix.git"}
+urls = {Homepage = "https://github.com/panasee/OmniFinan", Repository = "https://github.com/panasee/OmniFinan.git"}
 dependencies = [
-    "numpy",
-    "pandas",
-    "requests",
-    "akshare",
-    "yfinance",
-    "pydantic",
-    "langchain",
-    "TA-Lib",
-    "plotly",
-    "flask",
-    "pyyaml",
-    "pandas-market-calendars",
-    "pyomnix",
-    "dbnomics"
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "requests>=2.31",
+    "filelock>=3.13",
+    "jsonschema>=4.18",
+    "tzdata",
+    "pandas-market-calendars>=5",
+    "yfinance>=0.2.65,<2",
+    "curl-cffi>=0.7",
 ]
 
 [project.optional-dependencies]
+legacy = [
+    "akshare", "pydantic>=2", "TA-Lib", "plotly", "pyomnix", "dbnomics",
+]
+pdf = ["pypdf"]
 dev = [
     "pytest>=8.0.0",
     "ruff>=0.10.0",
-    "mypy>=1.15.0",
-    "black>=25.1.0",
-    "isort>=6.0.1",
-    "pre-commit>=4.2.0",
 ]
+
+[tool.setuptools.dynamic]
+version = {attr = "omnifinan.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -70,5 +67,7 @@ omnifinan = ["docs/*.md"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+
+[tool.ruff.lint]
 select = ["E", "F", "B", "I", "N", "UP", "PL", "RUF"]
 ignore = []

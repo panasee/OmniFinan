@@ -10,33 +10,23 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-import requests
-from pyomnix.omnix_logger import get_logger
-
+from ..data_models import (
+    CompanyNews,
+    IntegratedNewsEvent,
+    IntegratedNewsSource,
+    MarketType,
+)
+from .providers.headlines import yahoo_headlines
 from .providers.yahoo_adapter import get_default_yahoo_adapter
-from ..data_models import CompanyNews, IntegratedNewsEvent, IntegratedNewsSource, MarketType
-from .providers.credentials import get_api_key
-
-logger = get_logger("news_integration")
 
 _ETF_THEME_MAP: dict[str, dict[str, Any]] = {
     "SPY": {
         "name": "SPDR S&P 500 ETF Trust",
         "themes": ["S&P 500", "US equities", "macro", "Fed", "rates"],
-        "queries": [
-            "\"S&P 500\" market news Fed inflation rates earnings",
-            "\"SPY\" ETF market outlook macro news",
-            "\"US stock market\" macro news S&P 500 Reuters Bloomberg",
-        ],
     },
     "QQQ": {
         "name": "Invesco QQQ Trust",
         "themes": ["Nasdaq 100", "big tech", "AI", "semiconductors", "growth stocks"],
-        "queries": [
-            "\"Nasdaq 100\" market news big tech AI semiconductors",
-            "\"QQQ\" ETF tech sector news Reuters Bloomberg",
-            "\"mega cap tech\" market news Nasdaq 100 Microsoft Nvidia Apple Amazon",
-        ],
     },
 }
 
@@ -265,56 +255,6 @@ def resolve_company_name(ticker: str, market: MarketType) -> str | None:
     return None
 
 
-@lru_cache(maxsize=256)
-def resolve_asset_kind(ticker: str, market: MarketType) -> str:
-    clean = ticker.upper().strip()
-    if clean in _ETF_THEME_MAP:
-        return "etf"
-    if market != MarketType.US:
-        return "equity"
-    try:
-        return get_default_yahoo_adapter().get_asset_kind(clean)
-    except Exception:
-        return "equity"
-    return "equity"
-
-
-def build_news_queries(
-    ticker: str,
-    market: MarketType,
-    company_name: str | None = None,
-    asset_kind: str = "equity",
-) -> list[str]:
-    base = ticker.upper().strip()
-    if market == MarketType.US and asset_kind == "etf":
-        if base in _ETF_THEME_MAP:
-            return list(_ETF_THEME_MAP[base]["queries"])
-        if company_name:
-            return [
-                f"\"{company_name}\" ETF market news macro outlook",
-                f"\"{base}\" ETF sector news market outlook",
-            ]
-        return [
-            f"\"{base}\" ETF market news",
-            f"\"{base}\" ETF macro sector news",
-        ]
-    if market == MarketType.HK:
-        return [
-            f"{base} HK stock latest company news",
-            f"{base} HKEX company announcement",
-        ]
-    if market == MarketType.US and company_name:
-        return [
-            f"\"{company_name}\" ({base}) latest company news",
-            f"\"{company_name}\" {base} earnings Reuters Bloomberg",
-            f"site:sec.gov \"{company_name}\" OR \"{base}\" 8-K OR 10-Q OR 10-K",
-        ]
-    return [
-        f"{base} latest company news",
-        f"{base} earnings SEC filing Reuters Bloomberg",
-    ]
-
-
 def _looks_like_noise(domain: str | None) -> bool:
     if not domain:
         return False
@@ -369,7 +309,20 @@ def _normalize_raw_row(
     if _looks_like_noise(domain):
         return None
     content = str(row.get("content", "")).strip() or None
-    if not _row_matches_entity(ticker, title, content, company_name, asset_kind=asset_kind):
+    # Exchange announcements often name the issuer without its numeric code.
+    # Only direct, symbol-scoped provider records may use the supplied identity.
+    matched_symbol = (
+        str(row.get("ticker", "")).strip().upper() == ticker.strip().upper()
+        and (
+            (search_provider == "yahoo" and market in {MarketType.US, MarketType.HK})
+            or (
+                search_provider is None and market in {
+                    MarketType.CHINA, MarketType.CHINA_SH, MarketType.CHINA_SZ, MarketType.CHINA_BJ
+                }
+            )
+        )
+    )
+    if not matched_symbol and not _row_matches_entity(ticker, title, content, company_name, asset_kind=asset_kind):
         return None
     publisher, source_type, weight, domain = classify_news_source(row.get("source"), canonical_url or raw_url)
     published_at = _parse_datetime(
@@ -430,153 +383,39 @@ def _coerce_company_news_rows(
     return rows
 
 
-def _tavily_search(
-    ticker: str,
-    market: MarketType,
-    start_date: str | None,
-    end_date: str | None,
-    limit: int,
-    timeout: int,
-) -> list[dict[str, Any]]:
-    key = get_api_key("tavily")
-    if not key:
-        return []
-    company_name = resolve_company_name(ticker, market)
-    asset_kind = resolve_asset_kind(ticker, market)
-    payload: list[dict[str, Any]] = []
-    for query in build_news_queries(ticker, market, company_name=company_name, asset_kind=asset_kind):
-        body: dict[str, Any] = {
-            "api_key": key,
-            "query": query,
-            "topic": "news",
-            "search_depth": "advanced",
-            "max_results": max(limit, 10),
-            "include_answer": False,
-            "include_raw_content": False,
-        }
-        if start_date:
-            body["start_date"] = start_date
-        if end_date:
-            body["end_date"] = end_date
-        try:
-            resp = requests.post(
-                "https://api.tavily.com/search",
-                json=body,
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-        except Exception as exc:
-            logger.warning("Tavily search failed for %s: %s", ticker, exc)
-            continue
-        results = data.get("results", [])
-        if not isinstance(results, list):
-            continue
-        for item in results:
-            if not isinstance(item, dict):
-                continue
-            publisher = item.get("source") or item.get("domain") or _publisher_from_domain(_extract_domain(item.get("url")))
-            payload.append(
-                {
-                    "title": item.get("title"),
-                    "content": item.get("content"),
-                    "url": item.get("url"),
-                    "source": publisher,
-                    "published_at": item.get("published_date") or item.get("published_at"),
-                }
-            )
-    return _coerce_company_news_rows(
-        ticker,
-        market,
-        payload,
-        search_provider="tavily",
-        company_name=company_name,
-        asset_kind=asset_kind,
-    )
-
-
-def _brave_search(
-    ticker: str,
-    market: MarketType,
-    limit: int,
-    timeout: int,
-) -> list[dict[str, Any]]:
-    key = get_api_key("brave")
-    if not key:
-        return []
-    company_name = resolve_company_name(ticker, market)
-    asset_kind = resolve_asset_kind(ticker, market)
-    rows: list[dict[str, Any]] = []
-    for query in build_news_queries(ticker, market, company_name=company_name, asset_kind=asset_kind):
-        try:
-            resp = requests.get(
-                "https://api.search.brave.com/res/v1/web/search",
-                params={
-                    "q": query,
-                    "count": min(max(limit, 10), 20),
-                    "freshness": "pw",
-                    "search_lang": "en",
-                },
-                headers={
-                    "Accept": "application/json",
-                    "X-Subscription-Token": key,
-                },
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-        except Exception as exc:
-            logger.warning("Brave search failed for %s: %s", ticker, exc)
-            continue
-        web = data.get("web", {})
-        results = web.get("results", []) if isinstance(web, dict) else []
-        if not isinstance(results, list):
-            continue
-        for item in results:
-            if not isinstance(item, dict):
-                continue
-            profile = item.get("profile", {}) if isinstance(item.get("profile"), dict) else {}
-            rows.append(
-                {
-                    "title": item.get("title"),
-                    "content": item.get("description"),
-                    "url": item.get("url"),
-                    "source": profile.get("long_name") or item.get("meta_url", {}).get("hostname") or item.get("url"),
-                    "published_at": item.get("page_age") or item.get("age"),
-                }
-            )
-    return _coerce_company_news_rows(
-        ticker,
-        market,
-        rows,
-        search_provider="brave",
-        company_name=company_name,
-        asset_kind=asset_kind,
-    )
-
-
 def fetch_search_news(
     ticker: str,
     market: MarketType,
     start_date: str | None = None,
     end_date: str | None = None,
     limit: int = 10,
-    timeout: int = 20,
 ) -> list[dict[str, Any]]:
-    rows = _tavily_search(ticker, market, start_date, end_date, limit, timeout)
-    if len(rows) < max(3, limit // 2):
-        rows.extend(_brave_search(ticker, market, limit, timeout))
-    deduped: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        key = row.get("url") or f"{row.get('title')}::{row.get('published_at')}"
-        if not key:
+    """Adapt the current Yahoo feed for the legacy, inclusive-date news store."""
+    from ..unified_api import normalize_ticker
+
+    symbol = normalize_ticker(ticker)
+    if market == MarketType.HK:
+        symbol = f"{int(symbol):04d}.HK"
+    elif market == MarketType.US:
+        symbol = symbol.replace(".", "-")
+    else:
+        raise ValueError("Yahoo news discovery requires a US or HK ticker")
+    frame = yahoo_headlines(symbol, limit)
+    rows = []
+    for item in frame.itertuples():
+        day = item.published_at.date().isoformat()
+        if (start_date and day < start_date) or (end_date and day > end_date):
             continue
-        existing = deduped.get(key)
-        if existing is None or float(row.get("source_weight", 0.0)) > float(existing.get("source_weight", 0.0)):
-            deduped[key] = row
-    out = list(deduped.values())
-    out.sort(key=lambda x: (x.get("published_at", ""), float(x.get("source_weight", 0.0))), reverse=True)
-    return out[: max(limit * 3, 15)]
+        rows.append(
+            {
+                "ticker": ticker,
+                "title": item.title,
+                "source": item.publisher,
+                "url": item.url,
+                "published_at": item.published_at.isoformat(),
+            }
+        )
+    return _coerce_company_news_rows(ticker, market, rows, search_provider="yahoo")
 
 
 def _event_newsiness_score(
@@ -818,15 +657,8 @@ def integrate_news_rows(
         published_at_text = _format_datetime(published_dt) or str(primary.get("published_at") or primary.get("date") or "")
         primary_source = str(primary.get("source") or "unknown")
         urls = sorted(u for u in event["urls"] if u)
-        primary_url = urls[0] if urls else str(primary.get("url") or "")
+        primary_url = _canonicalize_url(primary.get("url"))
         headline, summary = _refine_headline_and_summary(ticker, headline, summary, primary_source, primary_url)
-        newsiness = _event_newsiness_score(
-            headline=headline,
-            summary=summary,
-            primary_source=primary_source,
-            source_type=str(primary.get("source_type") or ""),
-            url=primary_url,
-        )
         integrated.append(
             IntegratedNewsEvent(
                 event_id=event_id,

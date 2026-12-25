@@ -10,3 +10,11 @@ def test_data_cache_set_get(tmp_path):
     cache.set("prices", params, payload)
     loaded = cache.get("prices", params, ttl_seconds=60)
     assert loaded == payload
+
+
+def test_request_limit_does_not_prune_historical_datasets(tmp_path):
+    cache = DataCache(root=tmp_path, max_entries_per_namespace=1)
+    cache.set_dataset("prices", "A", [1])
+    cache.set_dataset("prices", "B", [2])
+    assert cache.get_dataset("prices", "A") == [1]
+    assert cache.get_dataset("prices", "B") == [2]

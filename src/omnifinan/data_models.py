@@ -1,5 +1,4 @@
 from enum import Enum
-from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -15,51 +14,6 @@ class MarketType(str, Enum):
     HK = "hongkong"
     CRYPTO = "crypto"
     UNKNOWN = "unknown"
-
-
-class GeneralAnalysis(BaseModel):
-    signal: Literal["bullish", "bearish", "neutral"]
-    confidence: float
-    reasoning: dict | str | None = None
-
-
-class TechnicalAnalysis(BaseModel):
-    """Technical analysis signals"""
-
-    trend: Annotated[str, Field(description="The trend of the stock")]
-    mean_reversion: Annotated[str, Field(description="The mean reversion of the stock")]
-    momentum: Annotated[str, Field(description="The momentum of the stock")]
-    volatility: Annotated[str, Field(description="The volatility of the stock")]
-
-
-class SentimentAnalysis(BaseModel):
-    signal: Annotated[
-        float,
-        Field(
-            ge=-1,
-            le=1,
-            description="""根据以下细则精确赋值：
-        - 1表示极其积极（例如：重大利好消息、超预期业绩、行业政策支持）
-        - 0.5到0.9表示积极（例如：业绩增长、新项目落地、获得订单）
-        - 0.1到0.4表示轻微积极（例如：小额合同签订、日常经营正常）
-        - 0表示中性（例如：日常公告、人事变动、无重大影响的新闻）
-        - -0.1到-0.4表示轻微消极（例如：小额诉讼、非核心业务亏损）
-        - -0.5到-0.9表示消极（例如：业绩下滑、重要客户流失、行业政策收紧）
-        - -1表示极其消极（例如：重大违规、核心业务严重亏损、被监管处罚）
-        """,
-        ),
-    ]
-    confidence: Annotated[
-        float,
-        Field(
-            ge=0,
-            le=1,
-            description="基于信息源可靠性、数据完整性、历史准确率计算的置信度",
-        ),
-    ]
-    reasoning: str = Field(
-        description="按此模板分析：『1) 核心事件：[摘要] 2) 影响机制：[关联到评分细则] 3) 市场预期：[对比历史同类事件]』"
-    )
 
 
 class Price(BaseModel):
@@ -292,39 +246,3 @@ class CompanyFactsResponse(BaseModel):
 
     company_facts: CompanyFacts
     market: MarketType | None = None
-
-
-class Position(BaseModel):
-    cash: float = 0.0
-    shares: int = 0
-    ticker: str
-
-
-class Portfolio(BaseModel):
-    positions: dict[str, Position]  # ticker -> Position mapping
-    total_cash: float = 0.0
-
-
-class AnalystSignal(BaseModel):
-    signal: str | None = None
-    confidence: float | None = None
-    reasoning: dict | str | None = None
-    max_position_size: float | None = None  # For risk management signals
-
-
-class TickerAnalysis(BaseModel):
-    ticker: str
-    analyst_signals: dict[str, AnalystSignal]  # agent_name -> signal mapping
-
-
-class AgentStateData(BaseModel):
-    tickers: list[str]
-    portfolio: Portfolio
-    start_date: str
-    end_date: str
-    ticker_analyses: dict[str, TickerAnalysis]  # ticker -> analysis mapping
-
-
-class AgentStateMetadata(BaseModel):
-    show_reasoning: bool = False
-    model_config = {"extra": "allow"}

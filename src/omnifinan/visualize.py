@@ -1,12 +1,10 @@
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import talib as ta
-from langchain_core.runnables.graph import MermaidDrawMethod
 from plotly.subplots import make_subplots
 from pyomnix.data_process import DataManipulator
 from pyomnix.omnix_logger import get_logger
@@ -160,12 +158,6 @@ def create_macro_figure(
         margin={"l": 40, "r": 20, "t": 60, "b": 70},
     )
     return fig
-
-
-def save_graph_as_png(app, output_file_path: Path) -> None:
-    png_image = app.get_graph().draw_mermaid_png(draw_method=MermaidDrawMethod.API)
-    with open(output_file_path, "wb") as f:
-        f.write(png_image)
 
 
 class StockFigure:

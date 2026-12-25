@@ -3,6 +3,13 @@ from __future__ import annotations
 from omnifinan.data.providers.sec_edgar_provider import SECEDGARProvider
 
 
+def _sec_only_provider(monkeypatch):
+    provider = SECEDGARProvider()
+    # SEC formula tests must not fill missing facts from live third-party feeds.
+    monkeypatch.setattr(provider._fallback_macro, "get_financial_metrics", lambda **kwargs: [])
+    return provider
+
+
 def _facts_payload(concepts: dict[str, list[dict]]) -> dict:
     return {
         "facts": {
@@ -19,7 +26,7 @@ def _facts_payload(concepts: dict[str, list[dict]]) -> dict:
 
 
 def test_same_end_prefers_latest_filed_with_form_priority(monkeypatch):
-    provider = SECEDGARProvider()
+    provider = _sec_only_provider(monkeypatch)
     facts = _facts_payload(
         {
             "Revenues": [
@@ -45,7 +52,7 @@ def test_same_end_prefers_latest_filed_with_form_priority(monkeypatch):
 
 
 def test_ttm_sum_and_fcf_formula(monkeypatch):
-    provider = SECEDGARProvider()
+    provider = _sec_only_provider(monkeypatch)
     facts = _facts_payload(
         {
             "Revenues": [
@@ -93,7 +100,7 @@ def test_ttm_sum_and_fcf_formula(monkeypatch):
 
 
 def test_quick_ratio_uses_inventory_and_prepaid(monkeypatch):
-    provider = SECEDGARProvider()
+    provider = _sec_only_provider(monkeypatch)
     facts = _facts_payload(
         {
             "Revenues": [
@@ -131,7 +138,7 @@ def test_quick_ratio_uses_inventory_and_prepaid(monkeypatch):
 
 
 def test_valuation_ratios_from_market_cap(monkeypatch):
-    provider = SECEDGARProvider()
+    provider = _sec_only_provider(monkeypatch)
     facts = _facts_payload(
         {
             "Revenues": [{"end": "2024-12-31", "val": 100, "form": "10-K", "filed": "2025-02-20", "accn": "1", "fy": 2024, "fp": "FY"}],

@@ -23,7 +23,9 @@ def _filter_by_date_range(
         raise KeyError(f"date_col '{date_col}' not found in DataFrame.")
 
     out = frame.copy()
-    dt = pd.to_datetime(out[date_col], errors="coerce")
+    dt = pd.to_datetime(out[date_col], errors="raise")
+    if dt.isna().any():
+        raise ValueError(f"Missing {date_col}")
     mask = pd.Series(True, index=out.index)
     if start_date is not None:
         mask &= dt >= pd.Timestamp(start_date)
@@ -40,7 +42,8 @@ class CustomFactorSpec:
     - `func` receives either a grouped sub-DataFrame or the whole DataFrame
       depending on `group_col`.
     - The callable can use arbitrary math libraries (numpy/scipy/statsmodels/pywt, etc.).
-    - Return value must be index-aligned with the input chunk or have the same length.
+    - Return a label-aligned Series. Arrays, lists, tuples and Series with a
+      default RangeIndex are positional and must match the input length.
     """
 
     name: str
@@ -61,7 +64,14 @@ def _coerce_factor_output(
         if output.index.equals(index):
             return output
         if len(output) == len(index):
-            return pd.Series(output.to_numpy(), index=index, name=factor_name)
+            if (
+                isinstance(output.index, pd.RangeIndex)
+                and output.index.name is None
+                and output.index.equals(pd.RangeIndex(len(index)))
+            ):
+                return pd.Series(output.to_numpy(), index=index, name=factor_name)
+            if index.is_unique and output.index.is_unique and index.isin(output.index).all():
+                return output.reindex(index)
         raise ValueError(
             f"Custom factor '{factor_name}' returned Series with incompatible shape/index."
         )
@@ -90,13 +100,14 @@ def apply_custom_factor(
 
     This is the main extensibility interface for advanced math factors:
     users can pass any callable that maps a DataFrame (or grouped chunk)
-    to an index-aligned vector.
+    to an index-aligned vector. Matching unique labels are aligned before
+    assignment. Callers must ensure their functions use only available data.
     """
     out = df.copy()
     fn_kwargs = dict(kwargs or {})
 
     if sort_col is not None and sort_col in out.columns:
-        out = out.sort_values(sort_col)
+        out = out.sort_values(sort_col, kind="stable")
 
     if group_col is None:
         series = _coerce_factor_output(
@@ -111,16 +122,16 @@ def apply_custom_factor(
         raise KeyError(f"group_col '{group_col}' not found in DataFrame.")
 
     result = pd.Series(index=out.index, dtype=float, name=name)
-    for _, g in out.groupby(group_col, group_keys=False):
-        local = g
-        if sort_col is not None and sort_col in local.columns:
-            local = local.sort_values(sort_col)
+    # Preserve source labels inside the callable. Labels can repeat across
+    # instruments, so write each group's output by its positions in sorted order.
+    for positions in out.groupby(group_col, observed=True).indices.values():
+        local = out.iloc[positions]
         series = _coerce_factor_output(
             func(local, **fn_kwargs),
             index=local.index,
             factor_name=name,
         )
-        result.loc[local.index] = series.to_numpy()
+        result.iloc[positions] = series.to_numpy()
 
     out[name] = result
     return out
@@ -153,14 +164,32 @@ def add_candidate_factors(
     df: pd.DataFrame,
     *,
     group_col: str = "symbol",
+    date_col: str = "date",
     close_col: str = "close",
     high_col: str = "high",
     low_col: str = "low",
     volume_col: str = "volume",
     forward_horizon: int = 5,
 ) -> pd.DataFrame:
-    """Create a compact set of technical candidate factors."""
-    out = df.copy()
+    """Compute factors in time order, returning rows in the caller's original order.
+
+    Horizons count observations per instrument. The forward label carries its
+    end date so an evaluation cutoff can exclude labels crossing that cutoff.
+    """
+    if (
+        isinstance(forward_horizon, bool)
+        or not isinstance(forward_horizon, (int, np.integer))
+        or forward_horizon < 1
+    ):
+        raise ValueError("forward_horizon must be a positive integer")
+    forward_horizon = int(forward_horizon)
+    dates = pd.to_datetime(df[date_col], errors="raise")
+    if df[group_col].isna().any() or dates.isna().any():
+        raise ValueError("Symbol and date must be present")
+    if pd.MultiIndex.from_arrays([df[group_col], dates]).has_duplicates:
+        raise ValueError("Duplicate symbol/date pair in factor inputs")
+    order = dates.argsort(kind="stable").to_numpy()
+    out = df.iloc[order].copy()
     g = out.groupby(group_col, group_keys=False)
 
     close = out[close_col]
@@ -168,9 +197,9 @@ def add_candidate_factors(
     low = out[low_col]
     volume = out[volume_col]
 
-    out["ret_1"] = g[close_col].pct_change(1)
-    out["ret_5"] = g[close_col].pct_change(5)
-    out["ret_20"] = g[close_col].pct_change(20)
+    out["ret_1"] = g[close_col].pct_change(1, fill_method=None)
+    out["ret_5"] = g[close_col].pct_change(5, fill_method=None)
+    out["ret_20"] = g[close_col].pct_change(20, fill_method=None)
 
     ma_5 = g[close_col].transform(lambda s: s.rolling(5, min_periods=5).mean())
     ma_20 = g[close_col].transform(lambda s: s.rolling(20, min_periods=20).mean())
@@ -179,7 +208,7 @@ def add_candidate_factors(
     out["mom_ma_20_60"] = ma_20 / ma_60 - 1
 
     out["volatility_20"] = g[close_col].transform(
-        lambda s: s.pct_change().rolling(20, min_periods=20).std()
+        lambda s: s.pct_change(fill_method=None).rolling(20, min_periods=20).std()
     )
     out["amplitude_1"] = (high - low) / close.replace(0, np.nan)
 
@@ -190,7 +219,8 @@ def add_candidate_factors(
     out[f"fwd_ret_{forward_horizon}"] = (
         g[close_col].shift(-forward_horizon) / out[close_col] - 1
     )
-    return out
+    out[f"fwd_ret_{forward_horizon}_end"] = g[date_col].shift(-forward_horizon)
+    return out.iloc[np.argsort(order)]
 
 
 def zscore_by_date(
@@ -222,7 +252,10 @@ def daily_ic(
     method: str = "pearson",
     min_obs: int = 3,
 ) -> pd.Series:
-    """Daily cross-sectional correlation between factor and future returns."""
+    """Daily IC with pairwise-valid samples and inclusive evaluation dates.
+
+    For generated labels, the full forward window must fit within end_date.
+    """
     frame = _filter_by_date_range(
         frame,
         date_col=date_col,
@@ -236,8 +269,16 @@ def daily_ic(
         valid = x.notna() & y.notna()
         if valid.sum() < min_obs:
             return np.nan
+        if method == "spearman":
+            # Rank only the common observations and use average ranks for ties.
+            return x[valid].rank().corr(y[valid].rank())
         return x[valid].corr(y[valid], method=method)
 
+    label_end = f"{label_col}_end"
+    if end_date is not None and label_end in frame:
+        frame = frame.loc[pd.to_datetime(frame[label_end]) <= pd.Timestamp(end_date)]
+    if frame.empty:
+        return pd.Series(dtype=float, index=pd.Index([], name=date_col))
     subset = frame[[date_col, factor_col, label_col]]
     return subset.groupby(date_col, group_keys=False)[[factor_col, label_col]].apply(_corr)
 

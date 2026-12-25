@@ -105,7 +105,7 @@ class DataCache:
         }
         with open(path, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
-        self._cleanup_namespace(self.dataset_root, namespace)
+        # Historical datasets have no TTL or request-count eviction.
 
     def delete_dataset(self, namespace: str, key: str) -> None:
         path = self._dataset_path(namespace, key)

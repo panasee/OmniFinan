@@ -6,12 +6,12 @@ import time
 
 from ...data_models import CompanyNews, FinancialMetrics, InsiderTrade, LineItem, Price
 from ...unified_api import (
-    _get_company_news_raw,
     get_financial_metrics,
     get_insider_trades,
     get_macro_indicators,
     get_market_cap,
     get_prices,
+    get_stock_news,
     search_line_items,
 )
 from .base import DataProvider
@@ -61,7 +61,7 @@ class AkshareProvider(DataProvider):
         limit: int = 10,
     ) -> list[CompanyNews]:
         self._throttle()
-        return _get_company_news_raw(symbol=ticker, start_date=start_date, end_date=end_date, limit=limit)
+        return get_stock_news(symbol=ticker, start_date=start_date, end_date=end_date, limit=limit)
 
     def get_insider_trades(
         self,

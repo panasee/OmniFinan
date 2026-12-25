@@ -145,7 +145,7 @@ def test_yfinance_provider_normalizes_bare_crypto_to_yahoo_pair(monkeypatch):
             df.index.name = "Date"
             return df
 
-    monkeypatch.setattr(provider, "_import_yf", lambda: _FakeYF())
+    monkeypatch.setattr(provider._yahoo, "_import_yf", lambda: _FakeYF())
 
     rows = provider.get_prices("BTC", "2025-01-01", "2025-01-02")
     assert len(rows) == 1

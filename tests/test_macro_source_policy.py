@@ -128,7 +128,7 @@ def test_macro_source_policy_cache_and_history(tmp_path: Path):
     assert len(history) == 1
 
 
-def test_macro_deprecated_policy_caches_are_detached_on_active_calls(tmp_path: Path):
+def test_macro_retires_requests_but_preserves_archived_datasets(tmp_path: Path):
     provider = _MacroDummyProvider()
     service = UnifiedDataService(provider=provider, cache=_cache(tmp_path))
 
@@ -180,14 +180,14 @@ def test_macro_deprecated_policy_caches_are_detached_on_active_calls(tmp_path: P
                 "macro_indicators_history",
                 f"{deprecated_version}__master",
             )
-            is None
+            == [{"legacy": True}]
         )
         assert (
             service.cache.get_dataset(
                 "macro_indicators_master",
                 f"{deprecated_version}__master",
             )
-            is None
+            == {"legacy": True}
         )
 
 

@@ -1,8 +1,10 @@
 # Repository Guidelines
 
 ## Scope
-This file is the single operating guide for AI and human contributors in `omnifinan`.  
-It reflects current code behavior, especially macro data sourcing, cache semantics, output stability, and verification rules.
+The primary surface is `omnifinan.data` and `omnifinan.research`. Keep AI inference,
+account access and portfolio management outside this package. Use free sources only.
+Defer option-dependent features. Existing option code and local datasets are retained.
+Use [start, end) data windows. Never silently downgrade a historical cutoff to latest.
 
 ## Source Policy Boundary
 - Do not change macro fixed-source policy unless explicitly requested.
@@ -36,12 +38,15 @@ It reflects current code behavior, especially macro data sourcing, cache semanti
 - Keep history snapshots for longitudinal tracking.
 
 ## Output and Compatibility Contract
-- Preserve unified API external structures.
+- New APIs need not match old signatures, aliases or decision outputs. Preserve previous
+  interfaces where possible. Split implementations behind old imports or keep inactive
+  source under `archive/` with a recovery note. Avoid deleting old implementations.
+- The following conventions describe the retained legacy macro service only.
 - Structured macro output keys must stay stable:
 - `meta`, `dimensions`, `metrics`, `chart_data`.
 - Preserve derived metric fields used downstream:
 - `yoy`, `mom`, `qoq`, `trend_short`, `trend_medium`, `volatility`.
-- Maintain backward-compatible aliases; do not silently break existing keys.
+- Keep historical source identifiers distinct when reading archived data.
 - Prefer alias cloning over duplicate pulls.
 - For unavailable fixed-source metrics that remain part of the active interface, return explicit errors:
 - `source = fixed_sources_unavailable`

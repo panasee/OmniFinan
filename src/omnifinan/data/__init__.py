@@ -1,21 +1,47 @@
-"""Data abstractions and providers."""
+"""Public data queries and typed failure states."""
 
-from .cache import DataCache
-from .providers import (
-    AkshareProvider,
-    DataProvider,
-    SECEDGARProvider,
-    YFinanceProvider,
-    create_data_provider,
+from .contracts import (
+    CacheError,
+    CacheMiss,
+    DataError,
+    DataResult,
+    IncompleteData,
+    MissingConfiguration,
+    UnsupportedQuery,
 )
-from .unified_service import UnifiedDataService
+from .health import source_health
+from .queries import (
+    actions,
+    bars,
+    capabilities,
+    facts,
+    filings,
+    funding,
+    headlines,
+    macro,
+    open_interest,
+    plan_bars,
+    resolve,
+)
 
 __all__ = [
-    "DataProvider",
-    "AkshareProvider",
-    "SECEDGARProvider",
-    "YFinanceProvider",
-    "create_data_provider",
-    "DataCache",
-    "UnifiedDataService",
+    "actions",
+    "bars",
+    "capabilities",
+    "facts",
+    "filings",
+    "funding",
+    "headlines",
+    "macro",
+    "open_interest",
+    "plan_bars",
+    "resolve",
+    "source_health",
+    "CacheError",
+    "CacheMiss",
+    "DataError",
+    "DataResult",
+    "IncompleteData",
+    "MissingConfiguration",
+    "UnsupportedQuery",
 ]

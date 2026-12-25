@@ -17,8 +17,10 @@ def parse_pdf_report(file_path: str | Path) -> ParsedReport:
     path = Path(file_path)
     try:
         from pypdf import PdfReader  # type: ignore
-    except Exception as exc:
-        raise RuntimeError("pypdf is required for PDF parsing. Install with `pip install pypdf`.") from exc
+    except ModuleNotFoundError as exc:
+        if exc.name != "pypdf":
+            raise
+        raise RuntimeError("PDF parsing requires the omnifinan[pdf] extra.") from exc
 
     reader = PdfReader(str(path))
     pages = []
