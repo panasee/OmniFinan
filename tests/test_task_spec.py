@@ -43,6 +43,7 @@ def test_registry_and_closed_schemas_follow_exported_signatures():
         "data.ibkr_minutes",
         "data.macro",
         "data.open_interest",
+        "data.trades",
     }
     assert registry["research.composite_factor"] is research.composite_factor
     for name in ("parse_pdf_report", "rank", "apply_factor", "valuation_signal"):

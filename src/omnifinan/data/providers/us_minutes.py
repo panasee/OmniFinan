@@ -1,4 +1,4 @@
-"""US minute bars. Never repair missing trades or combine feeds."""
+"""US minute bars and SIP trades. Never repair missing trades or combine feeds."""
 
 import os
 import time
@@ -289,3 +289,124 @@ def batch_reader(windows, expected, now):
         return _sip_frame(rows, ticker, windows[q.subject])
 
     return read
+
+
+# Selected US equity conditions. Preserve unrecognized codes for inspection.
+_CONDITIONS = {
+    "7": "qualified_contingent",
+    "V": "contingent",
+    "I": "odd_lot",
+    "4": "derivatively_priced",
+    "F": "intermarket_sweep",
+    "P": "prior_reference",
+    "O": "opening",
+    "6": "closing",
+    "Q": "official_open",
+    "M": "official_close",
+    "T": "extended_hours",
+    "U": "extended_hours",
+    "X": "cross",
+}
+
+
+def _labels(codes, tape):
+    labels = []
+    for code in codes:
+        if code in {"@", " "}:
+            continue
+        if (code == "B" and tape in {"A", "B"}) or (code == "W" and tape == "C"):
+            labels.append("average_price")
+        else:
+            labels.append(_CONDITIONS.get(code, "other"))
+    return "|".join(dict.fromkeys(labels)) or "regular"
+
+
+def fetch_trades(q: Query) -> pd.DataFrame:
+    ticker = q.subject.split(":")[-1]
+    if q.end > q.now - pd.Timedelta(minutes=15):
+        raise UnsupportedQuery("Alpaca free SIP requires an end at least 15 minutes old")
+    params = dict(
+        start=q.start.isoformat(),
+        end=(pd.Timestamp(q.end) - pd.Timedelta(1, unit="ns")).isoformat(),
+        feed="sip",
+        asof="-",
+        sort="asc",
+        limit=10000,
+    )
+    url = f"https://data.alpaca.markets/v2/stocks/{ticker}/trades"
+    records = []
+    for body in _pages(url, params):
+        page = body.get("trades")
+        if (
+            body.get("symbol") != ticker
+            or not isinstance(page, list)
+            or (not page and body.get("next_page_token"))
+        ):
+            raise DataError(f"Unexpected trade response for {ticker}")
+        for row in page:
+            try:
+                stamp, price, size, trade_id, venue, tape, codes = (
+                    row[k] for k in ("t", "p", "s", "i", "x", "z", "c")
+                )
+            except (KeyError, TypeError) as exc:
+                raise DataError("Missing SIP trade fields") from exc
+            if (
+                not isinstance(stamp, str)
+                or not stamp.endswith("Z")
+                or type(price) not in (int, float)
+                or not np.isfinite(price)
+                or price <= 0
+                or type(size) is not int
+                or size <= 0
+                or type(trade_id) is not int
+                or not isinstance(venue, str)
+                or not venue
+                or not isinstance(tape, str)
+                or tape not in {"A", "B", "C"}
+                or not isinstance(codes, list)
+                or not codes
+                or not all(isinstance(c, str) and len(c) == 1 for c in codes)
+            ):
+                raise DataError("Invalid SIP trade fields")
+            labels = _labels(codes, tape)
+            records.append(
+                (
+                    stamp,
+                    price,
+                    size,
+                    trade_id,
+                    venue,
+                    tape,
+                    "|".join(codes),
+                    labels,
+                    labels != "regular",
+                    bool({"7", "V"}.intersection(codes)),
+                )
+            )
+    result = pd.DataFrame(
+        records,
+        columns=[
+            "timestamp",
+            "price",
+            "size",
+            "trade_id",
+            "exchange",
+            "tape",
+            "conditions",
+            "condition_labels",
+            "is_special",
+            "is_contingent",
+        ],
+    )
+    try:
+        times = pd.to_datetime(result.timestamp, format="ISO8601", utc=True)
+    except (ValueError, OverflowError) as exc:
+        raise DataError("Invalid SIP trade timestamps") from exc
+    result["timestamp"] = times
+    if (
+        not times.is_monotonic_increasing
+        or not times.between(q.start, q.end, inclusive="left").all()
+        or result.duplicated(["timestamp", "exchange", "trade_id"]).any()
+    ):
+        raise DataError("Unexpected or duplicate SIP trades")
+    return result.assign(source_id=ticker, currency="USD", volume_unit="shares")

@@ -22,6 +22,7 @@ _READERS = {
     ("binance", "open_interest"): binance.fetch_open_interest,
     ("yahoo", "bars"): us_market.fetch_bars,
     ("alpaca", "bars"): us_minutes.fetch_sip,
+    ("alpaca", "trades"): us_minutes.fetch_trades,
     ("yahoo", "actions"): us_market.fetch_actions,
     ("sec", "filings"): edgar.fetch_filings,
     ("sec", "facts"): edgar.fetch_facts,
@@ -73,6 +74,8 @@ def capabilities(source: str | None = None, dataset: str | None = None) -> list[
                 info.update(
                     intervals=["1m"], session="regular", sessions=["regular", "pre", "post"]
                 )
+            else:
+                info.update(session="all", boundaries="timezone-aware timestamps")
         elif feed == "sec":
             info.update(credential="SEC_USER_AGENT", as_of="EDGAR acceptance instant")
         elif feed == "fred":
@@ -257,7 +260,10 @@ def _request(
     right, rd = _parse(end)
     if left >= right:
         raise ValueError("start must precede exclusive end")
-    if source != "binance" and (ld is None or rd is None):
+    if dataset == "trades":
+        if ld is not None or rd is not None:
+            raise ValueError("SIP trades require timezone-aware timestamps")
+    elif source != "binance" and (ld is None or rd is None):
         raise ValueError(f"{source} requires calendar dates for start and end")
     cutoff, day = _parse(as_of) if as_of is not None else (None, None)
     if cutoff and source in {"yahoo", "alpaca", "binance"}:
@@ -459,6 +465,31 @@ def _batch(values, meta, read, allow_partial, workers, *, prepare=None):
             f"No successful subjects: {issues}", source=source, dataset=dataset, issues=issues
         )
     return DataResult(pd.concat(frames, ignore_index=True), meta, coverage, issues)
+
+
+def trades(
+    instruments: Subjects,
+    *,
+    source: str = "alpaca",
+    start: str | datetime,
+    end: str | datetime,
+    allow_partial: bool = False,
+) -> DataResult:
+    """Historical SIP prints in [start, end). Use short timezone-aware windows.
+
+    Includes all reported conditions. Each row contributes its size once.
+    Condition flags describe reported prints, not OHLC or volume eligibility.
+    """
+    return _query(
+        "trades",
+        instruments,
+        source,
+        start,
+        end,
+        price_basis="raw",
+        session="all",
+        allow_partial=allow_partial,
+    )
 
 
 def ibkr_minutes(

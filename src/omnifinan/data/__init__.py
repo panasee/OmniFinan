@@ -23,6 +23,7 @@ from .queries import (
     open_interest,
     plan_bars,
     resolve,
+    trades,
 )
 
 __all__ = [
@@ -39,6 +40,7 @@ __all__ = [
     "plan_bars",
     "resolve",
     "source_health",
+    "trades",
     "CacheError",
     "CacheMiss",
     "DataError",

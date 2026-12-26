@@ -23,6 +23,16 @@ def _example(source: str, dataset: str, now: datetime) -> dict:
     hours = 24 if dataset == "funding" else 2
     recent = dict(start=(end - timedelta(hours=hours)).isoformat(), end=end.isoformat())
     perp = "BINANCE:PERP:BTC/USDT:USDT"
+    if (source, dataset) == ("alpaca", "trades"):
+        from .providers.us_market import schedule
+
+        close = schedule(now - timedelta(days=10), now).market_close.iloc[-1]
+        return dict(
+            instruments="US:ETF:SPY",
+            source=source,
+            start=(close - timedelta(minutes=1)).isoformat(),
+            end=close.isoformat(),
+        )
     monthly = dict(series="FRED:UNRATE", start="2024-01-01", end="2024-04-01")
     return {
         ("binance", "bars"): dict(

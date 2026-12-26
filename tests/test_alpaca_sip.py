@@ -109,6 +109,36 @@ def test_extended_sessions(monkeypatch, tmp_path, session, start, count):
     assert len(data.bars(SYMBOLS[0], **kw, cache_only=True).frame) == count
 
 
+def test_sip_prints_preserve_conditions_and_precision(monkeypatch):
+    base = dict(
+        t="2024-11-29T14:30:59.999999999Z", p=100, s=30, i=1, x="D", z="C", c=["@", "7", "V"]
+    )
+    calls = []
+
+    def request(feed, url, params, headers):
+        assert url.endswith("/SPY/trades")
+        assert params["end"].replace("+00:00", "Z") == base["t"]
+        calls.append(params)
+        if params.get("page_token"):
+            return dict(
+                symbol="SPY", trades=[dict(base, i=2, c=["@"]), dict(base, i=3, c=["@", "?"])]
+            )
+        return dict(symbol="SPY", trades=[base], next_page_token="next")
+
+    monkeypatch.setattr(sip, "_get", request)
+    dates = dict(start="2024-11-29T14:30Z", end="2024-11-29T14:31Z")
+    f = data.trades(SYMBOLS[0], **dates).require_complete().frame
+    assert len(calls) == 2 and f["size"].sum() == 90
+    assert f.is_contingent.tolist() == [True, False, False]
+    assert f.condition_labels.tolist() == ["qualified_contingent|contingent", "regular", "other"]
+    assert f.conditions.iloc[0] == "@|7|V"
+    base["s"] = 0
+    with pytest.raises(data.DataError, match="Invalid SIP"):
+        data.trades(SYMBOLS[0], **dates)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        data.trades(SYMBOLS[0], **DAYS)
+
+
 def test_failed_batch_no_retries(monkeypatch):
     calls = []
 

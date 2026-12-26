@@ -38,10 +38,20 @@ btc = data.bars("BINANCE:SPOT:BTC/USDT", source="binance", **window).require_com
 - Alpaca uses [historical SIP](https://docs.alpaca.markets/us/v1.4.2/docs/market-data-faq) with raw prices. Configure `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY` locally. The last requested bar start must be at least 15 minutes old. An overly recent query fails without switching to IEX. Check configuration with `data.source_health("alpaca", "bars")`.
 - Use an external cache directory or set `OMNIX_PATH` outside the checkout for `cache=True`. Keep credentials outside the checkout and task parameters. Alpaca groups instruments with identical missing ranges and follows page tokens across symbol boundaries. Repeated queries reuse validated raw bars. Refresh replaces only the requested window on complete retrieval. Older exact-window files stay untouched. A failed request is never retried automatically.
 - Use `session="pre"` from 04:00 Eastern to the regular open or `session="post"` from the scheduled close to 20:00 Eastern. These are analysis windows, including after early closes. Dates follow New York across UTC midnight. No-print minutes can be common. Default strict coverage rejects gaps. For inspection, pass `allow_partial=True` and inspect coverage and issues. Never assume a missing minute has zero volume. Each session has its own cache.
-- Yahoo uses the 1m chart feed with split-adjusted prices. Short recent windows are preferable. Access limits, missing bars and zero volume can prevent complete retrieval. Yahoo caches use exact date windows. US minute HTTP calls are serialized per source within a process, spaced at least 60 seconds apart. A 401, 403 or 429 pauses the source for at least 15 minutes.
+- Yahoo uses the 1m chart feed with split-adjusted prices. Short recent windows are preferable. Access limits, missing bars and zero volume can prevent complete retrieval. Yahoo caches use exact date windows. US minute and SIP trade HTTP calls are serialized per source within a process, spaced at least 60 seconds apart. A 401, 403 or 429 pauses the source for at least 15 minutes.
 - For an existing IBKR connector response call `data.ibkr_minutes("US:ETF:QQQ", snapshot, start="2026-12-22", end="2026-12-25")`. Pass the structured Last response from one regular-session ONE_MIN query. Check the contract mapping separately. The response carries neither contract identity nor a volume unit. The validator selects requested minutes, preserves reported volume and raises on gaps. No account connection is made.
 - US minutes must have positive, finite, consistent OHLC and positive whole volume. A zero cannot establish trading activity under this policy, even on illiquid instruments. For Yahoo and Alpaca, `allow_partial=True` exposes usable rows, gaps and `rejected_ohlcv` when available. Gaps prevent cache writes. No price filling or volume imputation. Complete coverage alone does not verify venue coverage, trade filters or corrections. Compare volumes on identical timestamps before changing feeds.
 - Binance spot includes 24 hours per UTC date. Compare by `bar_start` after checking both grids. For BTC/USDT, `volume` is BTC and `quote_volume` is USDT.
+
+### SIP trade conditions
+
+```python
+prints = data.trades("US:ETF:QQQ", start="2026-12-22T19:57:00Z",
+                     end="2026-12-22T19:58:00Z").require_complete().frame
+contingent_size = prints.loc[prints.is_contingent, "size"].sum()
+```
+
+Pass timezone-aware timestamps for a short half-open interval ending at least 15 minutes ago. The result contains one row per print, UTC timestamp, price, size in shares, trade ID, exchange and tape. The pipe-separated `conditions` preserve the original codes. `condition_labels` describes selected flags and maps unrecognized ones to `other`. `is_special` means at least one condition beyond a regular sale. `is_contingent` covers 7 or V, counting a print carrying both only once. These flags do not implement all [SIP aggregation rules](https://docs.alpaca.markets/us/docs/market-data-faq). A raw size sum can differ from reported bar volume. Trade events have no expected fixed cadence and do not use the bar cache.
 
 ### Validation and storage
 

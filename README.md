@@ -210,6 +210,7 @@ See the [US liquidity and Binance examples](https://github.com/panasee/OmniFinan
 | `data.headlines()` | Latest US stock or ETF headlines from Yahoo, or [Federal Reserve releases](https://www.federalreserve.gov/feeds/feeds.htm). No historical queries or article bodies. |
 | `data.bars()`, `data.actions()` | Yahoo US stocks and ETFs. Regular daily sessions, split or dividend adjusted. Actions use ex-dates. [yfinance usage notes](https://ranaroussi.github.io/yfinance/) apply. |
 | `data.bars(interval="1m", ...)` | Yahoo regular sessions or Alpaca historical SIP with multi-symbol requests and separate pre/regular/post sessions. Binance spot trade bars use UTC. See [minute validation](src/omnifinan/docs/interface-reference.md#minute-ohlcv). |
+| `data.trades()` | Historical Alpaca SIP prints for short timestamp windows, with raw condition codes and special trade flags. |
 | `data.ibkr_minutes()` | Offline validation of an external IBKR Last snapshot. The caller identifies the US contract. Volume stays in reported units. |
 | `data.bars()`, `data.funding()`, `data.open_interest()` | Binance BTC/USDT and ETH/USDT. Distinguish spot from USDT-settled perpetuals. Trade, mark and index bars are separate. OI covers the latest month. |
 | `data.filings()`, `data.facts()` | SEC submissions and company facts. Set `SEC_USER_AGENT` to a descriptive identity including contact details. Use CIK for historical issuer identity. |
