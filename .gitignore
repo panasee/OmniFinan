@@ -216,3 +216,8 @@ logs/
 outputs/
 request_cache/
 datasets/
+
+# Local Paper credentials and per-user launcher
+*.dpapi
+paper-python.ps1
+.env.local
