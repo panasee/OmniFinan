@@ -10,9 +10,9 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from .contracts import CacheMiss, DataError, DataResult, IncompleteData, Query, UnsupportedQuery
-from .providers import binance, edgar, fred, us_market
+from .providers import binance, edgar, fred, us_market, us_minutes
 from .providers.headlines import FED_FEEDS, fetch_headlines
-from .storage import load_bars
+from .storage import load_bars, sip_window
 
 Subjects = str | Sequence[str]
 Boundary = str | date | datetime
@@ -21,6 +21,7 @@ _READERS = {
     ("binance", "funding"): binance.fetch_funding,
     ("binance", "open_interest"): binance.fetch_open_interest,
     ("yahoo", "bars"): us_market.fetch_bars,
+    ("alpaca", "bars"): us_minutes.fetch_sip,
     ("yahoo", "actions"): us_market.fetch_actions,
     ("sec", "filings"): edgar.fetch_filings,
     ("sec", "facts"): edgar.fetch_facts,
@@ -55,7 +56,23 @@ def capabilities(source: str | None = None, dataset: str | None = None) -> list[
         elif feed == "yahoo":
             info.update(products=["US:STOCK", "US:ETF"], intervals=["1d"], session="regular")
             if kind == "bars":
-                info.update(bases=["split_adjusted", "dividend_adjusted"])
+                info.update(
+                    intervals=["1d", "1m"],
+                    bases=["split_adjusted", "dividend_adjusted"],
+                    minute_bases=["split_adjusted"],
+                )
+        elif feed == "alpaca":
+            info.update(
+                products=["US:STOCK", "US:ETF"],
+                bases=["raw"],
+                feed="sip",
+                credential="APCA_API_KEY_ID,APCA_API_SECRET_KEY",
+                history="historical SIP, at least 15 minutes delayed",
+            )
+            if kind == "bars":
+                info.update(
+                    intervals=["1m"], session="regular", sessions=["regular", "pre", "post"]
+                )
         elif feed == "sec":
             info.update(credential="SEC_USER_AGENT", as_of="EDGAR acceptance instant")
         elif feed == "fred":
@@ -125,6 +142,7 @@ def _subject(value: str, source: str) -> str:
     prefix = {
         "binance": "BINANCE:",
         "yahoo": "US:",
+        "alpaca": "US:",
         "fed": "FED:",
         "fred": "FRED:",
         "fred_csv": "FRED:",
@@ -135,6 +153,8 @@ def _subject(value: str, source: str) -> str:
 
 
 def _grid(q: Query, source: str, dataset: str) -> pd.DatetimeIndex:
+    if source in {"yahoo", "alpaca"} and q.interval == "1m":
+        return us_minutes.grid(q)
     if source == "yahoo":
         sessions = us_market.schedule(q.start, q.end)
         return pd.DatetimeIndex(sessions.loc[sessions.market_close <= q.now, "market_open"])
@@ -150,8 +170,8 @@ def _grid(q: Query, source: str, dataset: str) -> pd.DatetimeIndex:
     return index[index + step <= stop] if dataset == "bars" else index
 
 
-def _one(q: Query, source: str, dataset: str, expected, cache, refresh, cache_only):
-    reader = _READERS[source, dataset]
+def _one(q: Query, source: str, dataset: str, expected, cache, refresh, cache_only, reader=None):
+    reader = reader or _READERS[source, dataset]
     if dataset == "bars":
         trace = {}
         frame = load_bars(
@@ -167,6 +187,8 @@ def _one(q: Query, source: str, dataset: str, expected, cache, refresh, cache_on
     coverage = {"complete": True, "rows": len(frame)}
     if dataset == "bars":
         coverage["cache"] = trace
+        if "rejected_ohlcv" in frame.attrs:
+            coverage["rejected_ohlcv"] = frame.attrs["rejected_ohlcv"]
     if expected is not None:
         key = "bar_start" if dataset == "bars" else "observed_at"
         if frame[key].duplicated().any() or not frame[key].isin(expected).all():
@@ -207,12 +229,21 @@ def _request(
         if cache_only and (cache is None or cache is False or refresh):
             raise ValueError("cache_only requires a cache and cannot be used with refresh")
         if price_basis is None:
-            price_basis = "split_adjusted" if source == "yahoo" else "trade"
+            price_basis = {"yahoo": "split_adjusted", "alpaca": "raw"}.get(source, "trade")
         if session is None:
-            session = "regular" if source == "yahoo" else "24x7"
-        if source == "yahoo":
-            if session != "regular" or interval != "1d":
-                raise UnsupportedQuery("Yahoo requires regular daily sessions")
+            session = "24x7" if source == "binance" else "regular"
+        if source == "alpaca":
+            if (
+                session not in {"regular", "pre", "post"}
+                or interval != "1m"
+                or price_basis != "raw"
+            ):
+                raise UnsupportedQuery("Alpaca SIP requires raw 1m regular, pre or post sessions")
+        elif source == "yahoo":
+            if session != "regular" or interval not in {"1d", "1m"}:
+                raise UnsupportedQuery("Yahoo requires regular daily sessions or 1m")
+            if interval == "1m" and price_basis != "split_adjusted":
+                raise UnsupportedQuery("Yahoo 1m requires split_adjusted prices")
             if price_basis not in {"split_adjusted", "dividend_adjusted"}:
                 raise UnsupportedQuery("Use split_adjusted or dividend_adjusted for Yahoo")
         else:
@@ -229,7 +260,7 @@ def _request(
     if source != "binance" and (ld is None or rd is None):
         raise ValueError(f"{source} requires calendar dates for start and end")
     cutoff, day = _parse(as_of) if as_of is not None else (None, None)
-    if cutoff and source in {"yahoo", "binance"}:
+    if cutoff and source in {"yahoo", "alpaca", "binance"}:
         raise UnsupportedQuery(f"{source} cannot prove historical data availability")
     if cutoff and not day and source == "fred":
         raise UnsupportedQuery("FRED supports date precision only")
@@ -307,12 +338,39 @@ def _query(
         **options,
     )
 
+    reader = None
+
+    def prepare(subjects):
+        nonlocal reader
+        if source != "alpaca" or dataset != "bars" or cache_only or expected.empty:
+            return
+        windows = {}
+        for name, error in subjects.items():
+            if error is None:
+                try:
+                    windows[name] = sip_window(
+                        replace(base, subject=name), expected, cache, refresh
+                    )
+                except DataError as exc:
+                    exc.source, exc.dataset, exc.subject = source, dataset, name
+                    if not allow_partial:
+                        raise
+                    subjects[name] = exc
+        reader = us_minutes.batch_reader(windows, expected, base.now)
+
     def read(name):
         return _one(
-            replace(base, subject=name), source, dataset, expected, cache, refresh, cache_only
+            replace(base, subject=name),
+            source,
+            dataset,
+            expected,
+            cache,
+            refresh,
+            cache_only,
+            reader,
         )
 
-    return _batch(values, meta, read, allow_partial, workers)
+    return _batch(values, meta, read, allow_partial, workers, prepare=prepare)
 
 
 def _subjects(values, meta, allow_partial):
@@ -359,12 +417,14 @@ def _ordered_reads(subjects, read, workers):
                 pending.append(pool.submit(read, key))
 
 
-def _batch(values, meta, read, allow_partial, workers):
+def _batch(values, meta, read, allow_partial, workers, *, prepare=None):
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
         raise ValueError("workers must be a positive integer")
     if not isinstance(allow_partial, bool):
         raise TypeError("allow_partial must be a boolean")
     subjects = _subjects(values, meta, allow_partial)
+    if prepare is not None:
+        prepare(subjects)
     source, dataset = meta["source"], meta["dataset"]
 
     def fetch(name):
@@ -399,6 +459,51 @@ def _batch(values, meta, read, allow_partial, workers):
             f"No successful subjects: {issues}", source=source, dataset=dataset, issues=issues
         )
     return DataResult(pd.concat(frames, ignore_index=True), meta, coverage, issues)
+
+
+def ibkr_minutes(
+    instrument: str, snapshot: dict, *, start: str | date, end: str | date
+) -> DataResult:
+    """Validate one external IBKR Last snapshot for full US regular sessions.
+
+    The caller must bind the response to its requested US contract. The history
+    response itself does not identify the contract or specify volume units.
+    No account access, requests, substitutions or partial results.
+    """
+    name = resolve(instrument)
+    if not name.startswith("US:") or not isinstance(snapshot, dict):
+        raise UnsupportedQuery("Provide a US instrument and an IBKR history object")
+    left, ld = _parse(start)
+    right, rd = _parse(end)
+    now = datetime.now(UTC)
+    if ld is None or rd is None or left >= right or left > now:
+        raise ValueError("Supply an ordered calendar date range starting no later than today")
+    q = Query(name, left, right, interval="1m", session="regular", price_basis="last", now=now)
+    expected = us_minutes.grid(q)
+    frame = us_minutes.read_ibkr(snapshot, name.split(":")[-1], expected)
+    missing = expected.difference(frame.bar_start)
+    if expected.empty or len(missing):
+        detail = (
+            f"{len(missing)} gaps from {missing[0].isoformat()}"
+            if len(missing)
+            else "no completed minutes"
+        )
+        raise IncompleteData(f"{name}: {detail}", source="ibkr", dataset="bars", subject=name)
+    frame = frame.assign(instrument_id=name, source="ibkr", interval="1m", price_basis="last")
+    meta = dict(
+        dataset="bars",
+        source="ibkr",
+        interval="1m",
+        session="regular",
+        price_basis="last",
+        start=left.isoformat(),
+        end=right.isoformat(),
+        validated_at=now.isoformat(),
+        identity="caller_supplied",
+        volume_unit="provider_reported",
+    )
+    coverage = {name: dict(complete=True, rows=len(frame), expected=len(expected), missing_count=0)}
+    return DataResult(frame, meta, coverage, [])
 
 
 def plan_bars(
@@ -528,8 +633,9 @@ def bars(
     """Completed candles in [start, end). Optional cache directory or True for OMNIX_PATH.
 
     Yahoo defaults to split_adjusted regular daily sessions. Use dividend_adjusted
-    for adjusted OHLC. Binance defaults to 24x7 trade prices. Perpetual mark
-    and index bars have no volume. Neither source supports as_of. Coverage is
+    for adjusted daily OHLC. US 1m supports Yahoo split_adjusted and Alpaca
+    historical SIP raw. Binance defaults to 24x7 trade prices. Perpetual mark
+    and index bars have no volume. No bar source supports as_of. Coverage is
     checked against completed sessions or intervals. Call require_complete()
     before comparing instruments. Use plan_bars() before a large query.
     cache_only=True requires an explicit cache and never fetches missing rows.

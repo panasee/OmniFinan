@@ -72,6 +72,10 @@ def _daily(q: Query) -> pd.DataFrame:
 
 def fetch_bars(q: Query) -> pd.DataFrame:
     """Preserve Yahoo's OHLC, or apply its Adj Close/Close factor to all four prices."""
+    if q.interval == "1m":
+        from .us_minutes import fetch_yahoo
+
+        return fetch_yahoo(q)
     if q.price_basis not in {"split_adjusted", "dividend_adjusted"}:
         raise UnsupportedQuery("Use split_adjusted or dividend_adjusted for Yahoo")
     daily = _daily(q)

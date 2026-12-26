@@ -127,6 +127,16 @@ def _shape(annotation):
 
 def _param(call, name, annotation):
     # These mappings carry additional structure beyond their type hints.
+    if call == "data.ibkr_minutes" and name == "snapshot":
+        fields = {
+            "chart_step": {"const": 60},
+            "source": {"const": "Last"},
+            "time": _shape(list[str]),
+            **{field: _shape(list[float]) for field in ("open", "high", "low", "close", "volume")},
+        }
+        optional = {key: _shape(str) for key in ("chart_start", "chart_end", "expires")}
+        optional["delayed"] = _shape(int)
+        return _object({**fields, **optional}, fields)
     if name == "market_cap":
         record = {key: {"type": "string"} for key in ("issuer_id", "period_end", "unit")}
         record["value"] = {"type": "number"}

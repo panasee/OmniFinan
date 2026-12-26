@@ -35,6 +35,14 @@ def _example(source: str, dataset: str, now: datetime) -> dict:
         ("binance", "funding"): dict(contracts=perp, **recent),
         ("binance", "open_interest"): dict(contracts=perp, interval="1h", **recent),
         ("yahoo", "bars"): dict(cache=False, **yahoo),
+        ("alpaca", "bars"): dict(
+            instruments="US:ETF:SPY",
+            source="alpaca",
+            interval="1m",
+            cache=False,
+            start=(today - timedelta(days=7)).isoformat(),
+            end=today.isoformat(),
+        ),
         ("yahoo", "actions"): yahoo,
         ("yahoo", "headlines"): dict(subjects="US:STOCK:AAPL", source="yahoo", limit=5),
         ("fed", "headlines"): dict(subjects="FED:PRESS", source="fed", limit=1),
@@ -96,8 +104,10 @@ def source_health(
             error=None,
         )
         rows.append(row)
-        secret = os.getenv(credential, "").strip() if credential else None
-        if credential and not secret:
+        secrets = (
+            [os.getenv(key, "").strip() for key in credential.split(",")] if credential else []
+        )
+        if not all(secrets):
             row["status"] = "missing_config"
             if live:
                 row["error"] = MissingConfiguration(
@@ -115,5 +125,7 @@ def source_health(
                     exc.code if isinstance(exc, (IncompleteData, MissingConfiguration)) else "error"
                 )
                 details = exc.as_dict()
-                row["error"] = _redact(details, secret) if secret else details
+                for secret in secrets:
+                    details = _redact(details, secret)
+                row["error"] = details
     return rows

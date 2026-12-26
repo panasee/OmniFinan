@@ -40,6 +40,7 @@ def test_registry_and_closed_schemas_follow_exported_signatures():
         "data.filings",
         "data.funding",
         "data.headlines",
+        "data.ibkr_minutes",
         "data.macro",
         "data.open_interest",
     }

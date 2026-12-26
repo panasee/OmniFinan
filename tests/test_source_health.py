@@ -25,7 +25,7 @@ def offline(monkeypatch):
     def forbid(*args, **kwargs):
         pytest.fail("Unexpected provider request")
 
-    for name in ("SEC_USER_AGENT", "FRED_API_KEY"):
+    for name in ("SEC_USER_AGENT", "FRED_API_KEY", "APCA_API_KEY_ID", "APCA_API_SECRET_KEY"):
         monkeypatch.delenv(name, raising=False)
     for pair in queries._READERS:
         monkeypatch.setitem(queries._READERS, pair, forbid)
@@ -46,7 +46,8 @@ def test_offline_matches_capabilities_and_checks_only_presence(monkeypatch):
     for entry, capability in zip(entries, queries.capabilities(), strict=True):
         for key in ("source", "dataset", "credential"):
             assert entry[key] == capability[key]
-        assert entry["status"] == ("missing_config" if entry["source"] == "sec" else "unverified")
+        missing = entry["source"] in {"sec", "alpaca"}
+        assert entry["status"] == ("missing_config" if missing else "unverified")
         assert entry["probe"] is entry["rows"] is entry["error"] is None
         assert datetime.fromisoformat(entry["checked_at"]).tzinfo == UTC
     assert {row["source"] for row in source_health(dataset="macro")} == {"fred", "fred_csv"}
@@ -65,7 +66,9 @@ def test_live_requires_an_explicit_pair():
         source_health("binance", "funding", live="false")
 
 
-@pytest.mark.parametrize("source,dataset", [("sec", "facts"), ("fred", "macro")])
+@pytest.mark.parametrize(
+    "source,dataset", [("sec", "facts"), ("fred", "macro"), ("alpaca", "bars")]
+)
 def test_missing_config_prevents_live_call(monkeypatch, source, dataset):
     monkeypatch.setattr(queries, dataset, lambda **kw: pytest.fail("Probe should be skipped"))
     (row,) = source_health(source, dataset, live=True)
@@ -80,7 +83,8 @@ def test_missing_config_prevents_live_call(monkeypatch, source, dataset):
 def test_live_probes_call_the_expected_public_signature_once(monkeypatch, entry):
     source, dataset = entry["source"], entry["dataset"]
     if entry["credential"]:
-        monkeypatch.setenv(entry["credential"], SECRET)
+        for key in entry["credential"].split(","):
+            monkeypatch.setenv(key, SECRET)
     signature = inspect.signature(getattr(queries, dataset))
     calls = []
 

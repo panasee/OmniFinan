@@ -58,17 +58,34 @@ def _validate(frame: pd.DataFrame, q: Query, source: str, error=DataError) -> No
             frame.bar_start.dt.floor(q.step)
         )
     else:
-        from .providers.us_market import schedule
+        from .providers.us_minutes import session_bounds
 
         unit, currency = "shares", "USD"
         expected_id = q.subject.split(":")[-1]
-        sessions = schedule(frame.bar_start.min(), frame.bar_end.max() + pd.Timedelta(days=1))
-        ends = sessions.set_index("market_open")["market_close"]
-        valid = frame.bar_end.eq(frame.bar_start.map(ends))
+        # UTC midnight can fall inside the previous New York post-market session.
+        dates = pd.to_datetime(frame.session_date, utc=True)
+        sessions = session_bounds(dates.min(), dates.max() + pd.Timedelta(days=1), q.session)
+        if q.interval == "1m":
+            sessions = sessions.set_index(sessions.index.strftime("%Y-%m-%d"))
+            valid = (
+                frame.bar_start.ge(frame.session_date.map(sessions.market_open))
+                & frame.bar_end.le(frame.session_date.map(sessions.market_close))
+                & frame.bar_start.eq(frame.bar_start.dt.floor("min"))
+                & frame.bar_end.eq(frame.bar_start + q.step)
+            )
+        else:
+            ends = sessions.set_index("market_open")["market_close"]
+            valid = frame.bar_end.eq(frame.bar_start.map(ends))
     if (
         not valid.all()
         or not frame.source_id.eq(expected_id).all()
-        or not frame.session_date.eq(frame.bar_start.dt.strftime("%Y-%m-%d")).all()
+        or not frame.session_date.eq(
+            (
+                frame.bar_start
+                if source == "binance"
+                else frame.bar_start.dt.tz_convert("America/New_York")
+            ).dt.strftime("%Y-%m-%d")
+        ).all()
     ):
         raise error("Inconsistent source or session boundaries")
     if not frame.currency.eq(currency).all():
@@ -81,8 +98,8 @@ def _validate(frame: pd.DataFrame, q: Query, source: str, error=DataError) -> No
         return
     if frame.volume_unit.isna().any() or not frame.volume_unit.eq(unit).all():
         raise error("Inconsistent volume unit")
-    if source == "yahoo" and frame.quote_volume.notna().any():
-        raise error("Yahoo candles do not report quote volume")
+    if source != "binance" and frame.quote_volume.notna().any():
+        raise error("US candles do not report quote volume")
     for name in volumes if source == "binance" else ["volume"]:
         values = frame[name]
         if (
@@ -92,6 +109,9 @@ def _validate(frame: pd.DataFrame, q: Query, source: str, error=DataError) -> No
             or (values < 0).any()
         ):
             raise error(f"Invalid {name} in candle data")
+    if source != "binance" and q.interval == "1m":
+        if (frame.volume <= 0).any() or (frame.volume % 1 != 0).any():
+            raise error("Expected a positive whole-share volume in US minute data")
     if source == "binance" and any(name in frame for name in activity):
         if not set(activity).issubset(frame) or frame[activity].isna().any().any():
             raise error("Missing Binance trade activity")
@@ -175,6 +195,9 @@ def _dataset(q, source, cache):
         session=q.session,
         version=2,
     )
+    if source == "yahoo" and q.interval == "1m":
+        # Avoid pulling older, expired intraday ranges into new requests.
+        key.update(start=q.start.isoformat(), end=q.end.isoformat())
     name = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
     return folder / f"{name}.json", key
 
@@ -189,6 +212,14 @@ def _snapshot(path, key, q, expected, refresh):
     else:
         status = "hit" if missing.empty else "extended"
     return old, missing, status
+
+
+def sip_window(q, expected, cache, refresh):
+    """Plan before grouping symbols. load_bars rechecks under the writer lock."""
+    if refresh or cache is None or cache is False or expected.empty:
+        return expected
+    path, key = _dataset(q, "alpaca", cache)
+    return _snapshot(path, key, q, expected, False)[1]
 
 
 def inspect_bars_cache(
@@ -223,6 +254,17 @@ def _write_lock(path):
 
 
 def _extend(q, source, old, missing, download):
+    if source == "alpaca":
+        fetched = download(q)
+        new = fetched[fetched.bar_start.isin(missing)]
+        if old.empty:
+            return new
+        keep = old[~old.bar_start.isin(missing)]
+        combined = pd.concat([keep, new], ignore_index=True)
+        combined.attrs.update(fetched.attrs)
+        return combined
+    if source == "yahoo" and q.interval == "1m":
+        return download(q)
     if source == "yahoo":
         # A new split/dividend can change ALL older prices. Never splice vintages.
         if not old.empty:
@@ -307,7 +349,7 @@ def load_bars(
             )
         if refresh:
             missing = expected
-        if missing.empty or source == "binance":
+        if missing.empty or source in {"binance", "alpaca"}:
             stats["reused_rows"] = len(expected) - len(missing)
         if not missing.empty:
             old = _extend(q, source, old, missing, download)
