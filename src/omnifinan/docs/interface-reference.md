@@ -327,6 +327,34 @@ python -m omnifinan.tasks validate plan.json
 python -m omnifinan.tasks run plan.json --cache /path/to/cache --cache-only --limit 3
 ```
 
+### Financial charts
+
+Use the `plot` extra from this checkout. Check source coverage first. The renderer reads complete tables, performs no provider requests and returns bytes. For example, after the five-step plan above, pass the daily path and the original bars directly.
+
+```python
+svg = tasks.render_plot(job.results["study"].daily, kind="performance", format="svg")
+html = tasks.render_html(job, charts=[
+    {"step": "prices", "table": "frame", "kind": "relative",
+     "instruments": ["US:STOCK:BAC", "US:STOCK:JPM", "US:ETF:SPY"]},
+    {"step": "study", "table": "daily", "kind": "performance", "title": "After costs"},
+    {"step": "study", "table": "daily", "x": "session_date", "y": "turnover"},
+])
+```
+
+| `kind` | Full input and interpretation |
+|---|---|
+| `candles` | One instrument with final OHLC bars and measured volume. Pass the result of `research.technical_indicators` for SMA and EMA overlays. Compute on the full history before slicing the display window. Warm-up nulls stay missing. |
+| `relative` | Aligned closes indexed to 100 at the first observation. |
+| `performance` | Full `daily` from `validate_factor` or `walk_forward`. Plots equity minus one, benchmark equity minus one and drawdown from the running peak including initial capital. |
+| `macro` | A single `research.macro_snapshot` with one row per series and date. Separate scales preserve native units. Missing rows are not inferred. Explicit nulls break lines. The axis shows observation dates, which can precede publication. |
+| `factor` | `validate_factor(...).labels` for one `sample` (`in_sample` or `out_of_sample`). Requires at least five names per day. Scores tied at their average rank stay together. Q1 through Q5 show average forward returns, equal-weighted within each day then across represented days. Counts exclude empty groups. Daily Spearman IC omits constant cross-sections. Overlapping forward labels are diagnostics only. |
+| `correlation` | Pearson correlations of one-bar simple returns with variation in every instrument. |
+| `returns` | Trailing 1, 5, 20 and 60 bar returns ending at the final close. Requires 61 or more aligned closes. |
+
+Use `instruments=[...]` to select bars. Asset comparisons require at least two instruments, aligned final bar ends, a common price basis and a single currency when provided. UTC timestamps retain elapsed time. No currency conversions, resampling or forward fills are performed.
+
+Standalone `format` accepts `"png"` (default) or `"svg"`. HTML embeds financial charts as PNG and retains ordinary SVG charts in request order. The report starts one isolated process per render batch to keep PyOmnix logging and global hooks out of the caller. Allow subprocess execution and install a font covering your titles (e.g. Microsoft YaHei or Noto Sans CJK SC for Chinese). Missing plotting dependencies and invalid requests raise errors. A chart request cannot select an output path.
+
 ### Comparing factor rules across time
 
 ```python

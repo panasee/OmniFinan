@@ -227,6 +227,18 @@ See the [research acceptance checks](https://github.com/panasee/OmniFinan/blob/1
 
 The core package includes the task runner and public feeds. Install the `pdf` extra only for PDF text extraction. The `dev` extra contains pytest and Ruff. Earlier development installations also requested Black, isort, mypy and pre-commit. Install those separately if your own workflow uses them.
 
+### Optional financial charts
+
+From this checkout install `python -m pip install -e ".[plot]"` for PyOmnix 2.x. The published 1.0.0 wheel predates this extra. Use the complete `history` from Quick start to generate a standalone chart.
+
+```python
+from omnifinan import tasks
+
+png = tasks.render_plot(history.frame, kind="relative", title="US stocks and SPY")
+```
+
+The [financial chart reference](src/omnifinan/docs/interface-reference.md#financial-charts) covers PNG and SVG bytes, candlesticks, normalized closes, drawdowns, macro panels, factor diagnostics and heatmaps. Plain `x`/`y` charts in HTML still use the built-in SVG renderer with no plotting installation.
+
 Use `data` and `research` for new studies. The [interface reference](https://github.com/panasee/OmniFinan/blob/1.0.0/src/omnifinan/docs/interface-reference.md#retained-legacy-integrations) lists optional import paths for older data services, regional providers, visualization and offline option math. The original agent graph, model client, portfolio workflow and AI backtester are [archived as source](https://github.com/panasee/OmniFinan/blob/1.0.0/archive/f675ccf/README.md). They are excluded from the installed package. Option feeds remain outside the active workflows.
 
-Install `python -m pip install -e ".[legacy,dev]"` for the full suite. Set a temporary `OMNIX_PATH` and run `python -m pytest tests`. To exercise the offline example with just the core package and pytest, run `python -m pytest tests/test_research_workflow.py`. Only the older integrations use PyOmnix.
+Install `python -m pip install -e ".[legacy,plot,dev]"` for the full suite. Set a temporary `OMNIX_PATH` and run `python -m pytest tests`. To exercise the offline example and missing plotting dependency with just the core package and pytest, run `python -m pytest tests/test_research_workflow.py tests/test_task_plot.py`.

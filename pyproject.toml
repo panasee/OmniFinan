@@ -45,6 +45,7 @@ legacy = [
     "akshare", "pydantic>=2", "TA-Lib", "plotly", "pyomnix", "dbnomics",
 ]
 pdf = ["pypdf"]
+plot = ["pyomnix>=2.0,<3", "matplotlib>=3.8"]
 dev = [
     "pytest>=8.0.0",
     "ruff>=0.10.0",

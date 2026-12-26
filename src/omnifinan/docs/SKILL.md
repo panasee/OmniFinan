@@ -22,6 +22,8 @@ Use Python to fetch and compute. Keep reasoning, tool orchestration and interpre
 4. For offline replay call `job = tasks.run(plan, cache=cache_root, cache_only=True, limit=3)`. This permits only cached bars and local analyses. For authorized online runs omit `cache_only`. On `tasks.TaskError`, report `exc.as_dict()` and stop the dependent analysis. Keep credentials and filesystem policy outside the plan.
 5. Inspect `job.report["sources"]`, then each step's `quality` and `summary`. Use `job.results[step_id]` for exact calculations and final dates. Previews show the first rows. Check `truncated` before quoting a full ranking. Verify units, complete counts, missing observations and sample boundaries before interpreting results. If a report is requested, render `tasks.render_html(job, charts=...)` and save UTF-8 with the plan and strict JSON evidence. Give the caller the sample, key findings, limitations and local paths.
 
+For optional [financial charts](interface-reference.md#financial-charts), check for the checkout's `tasks.render_plot` and `plot` dependencies. Render complete tables to PNG or SVG bytes, or use `kind` in HTML chart specifications. Keep the original benchmark and sample visible. For ordinary HTML lines choose `x` and `y` without a plotting dependency.
+
 ## Discover functions and return concise evidence
 
 - Import `catalog` from `omnifinan`. Use `catalog.describe()` to list functions or `catalog.describe("data.bars")` to inspect arguments, defaults and supported feeds. Availability still depends on the requested source and date range. Read `notes` for required inputs, timing rules and the limits of coverage.
